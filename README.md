@@ -32,3 +32,5 @@ tags.latent.moe は出典参照のみで一括取得していない。検証状�
 - 更新先URLの実エンドポイントは未設定（スタブ）。
 
 <!-- retrigger build 2026-12-25 -->
+
+<!-- retrigger build 2 2026-12-25 -->
