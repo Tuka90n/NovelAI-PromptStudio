@@ -1,0 +1,26 @@
+name: Build PromptStudio (.ipa)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    name: Build .ipa
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ldid
+        run: brew install ldid
+      - name: Build
+        run: bash ./build.sh
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+      - name: Upload ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: PromptStudio-ipa
+          path: packages/*.ipa
