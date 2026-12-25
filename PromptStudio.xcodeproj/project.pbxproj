@@ -1,0 +1,140 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		F309C3C21B679AAB3D184C74 /* App.swift in Build */ = {isa = PBXBuildFile; fileRef = D0EA39B1FED64BDE44296835 /* App.swift */; };
+		E0FADF967BE69B1E9F5982E1 /* Models.swift in Build */ = {isa = PBXBuildFile; fileRef = 8B4EFE066E4E15DF67EF08EE /* Models.swift */; };
+		A87787FE59E2ED4069B086BB /* Store.swift in Build */ = {isa = PBXBuildFile; fileRef = 45C060438392E4012BF8EA0E /* Store.swift */; };
+		34CDA6ABB828E5A3F4626E5A /* GalleryView.swift in Build */ = {isa = PBXBuildFile; fileRef = 69D25137B154A07BED402469 /* GalleryView.swift */; };
+		C31EDA32C1E60D9E9AA0CF48 /* BuilderView.swift in Build */ = {isa = PBXBuildFile; fileRef = 2083C0B3381D7C4576AA6F10 /* BuilderView.swift */; };
+		C24299D89D285E985C089C0F /* SettingsView.swift in Build */ = {isa = PBXBuildFile; fileRef = 344231C687A1F4BDC84AE838 /* SettingsView.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* Gzip.swift in Build */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* Gzip.swift */; };
+		7C60CF5866A7AB5F8342153D /* tags.json.gz in Build */ = {isa = PBXBuildFile; fileRef = EEDF5F534D6704588E020432 /* tags.json */; };
+		D0EA39B1FED64BDE44296835 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/App.swift; sourceTree = "<group>"; };
+		8B4EFE066E4E15DF67EF08EE /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Models.swift; sourceTree = "<group>"; };
+		45C060438392E4012BF8EA0E /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Store.swift; sourceTree = "<group>"; };
+		69D25137B154A07BED402469 /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/GalleryView.swift; sourceTree = "<group>"; };
+		2083C0B3381D7C4576AA6F10 /* BuilderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/BuilderView.swift; sourceTree = "<group>"; };
+		344231C687A1F4BDC84AE838 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/SettingsView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* Gzip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Gzip.swift; sourceTree = "<group>"; };
+		EEDF5F534D6704588E020432 /* tags.json.gz */ = {isa = PBXFileReference; lastKnownFileType = archive.gzip; path = Resources/tags.json.gz; sourceTree = "<group>"; };
+		D6E4A9B6646C62FC48BAA6DD /* PromptStudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PromptStudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		14B240505C7F562E32F7A66E /* Sources */ = {
+			isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+				F309C3C21B679AAB3D184C74 /* App.swift in Sources */,
+				E0FADF967BE69B1E9F5982E1 /* Models.swift in Sources */,
+				A87787FE59E2ED4069B086BB /* Store.swift in Sources */,
+				34CDA6ABB828E5A3F4626E5A /* GalleryView.swift in Sources */,
+				C31EDA32C1E60D9E9AA0CF48 /* BuilderView.swift in Sources */,
+				C24299D89D285E985C089C0F /* SettingsView.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* Gzip.swift in Sources */,
+			); runOnlyForDeploymentPostprocessing = 0;
+		};
+		C25A501B472CEDF18639FE6A /* Resources */ = {
+			isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+				7C60CF5866A7AB5F8342153D /* tags.json.gz in Resources */,
+			); runOnlyForDeploymentPostprocessing = 0;
+		};
+		15F41ACC17D5CE8E91B3B358 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+			); runOnlyForDeploymentPostprocessing = 0;
+		};
+		8D3FC6DB5D0827F168A73277 = {
+			isa = PBXGroup; children = (
+				D0EA39B1FED64BDE44296835 /* App.swift */,
+				8B4EFE066E4E15DF67EF08EE /* Models.swift */,
+				45C060438392E4012BF8EA0E /* Store.swift */,
+				69D25137B154A07BED402469 /* GalleryView.swift */,
+				2083C0B3381D7C4576AA6F10 /* BuilderView.swift */,
+				344231C687A1F4BDC84AE838 /* SettingsView.swift */,
+				A1B2C3D4E5F60718293A4B5D /* Gzip.swift */,
+				EEDF5F534D6704588E020432 /* tags.json.gz */,
+				D6E4A9B6646C62FC48BAA6DD /* PromptStudio.app */,
+			); sourceTree = "<group>";
+		};
+		42AEFBAE01D2DFD981F7DA7D /* PromptStudio */ = {
+			isa = PBXNativeTarget; buildConfigurationList = 05355964268DE9A7293B4FA9;
+			buildPhases = (14B240505C7F562E32F7A66E, 15F41ACC17D5CE8E91B3B358, C25A501B472CEDF18639FE6A);
+			buildRules = (); dependencies = (); name = PromptStudio;
+			productName = PromptStudio; productReference = D6E4A9B6646C62FC48BAA6DD;
+			productType = "com.apple.product-type.application";
+		};
+		4DC844ABCCFC0D132D087C1C /* Project object */ = {
+			isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1500; LastUpgradeCheck = 1500; TargetAttributes = { 42AEFBAE01D2DFD981F7DA7D = { CreatedOnToolsVersion = 15.0; }; }; };
+			buildConfigurationList = 9F9DDA5E6CCF3ECDBD985A26; compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ja; hasScannedForEncodings = 0;
+			knownRegions = (ja, Base); mainGroup = 8D3FC6DB5D0827F168A73277;
+			productRefGroup = 8D3FC6DB5D0827F168A73277; projectDirPath = ""; projectRoot = "";
+			targets = (42AEFBAE01D2DFD981F7DA7D);
+		};
+		8A2DE50197713042B1AD5AE4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		9EA7985FDE9D56C2E50961BF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		8E597EF51CD148D77691328B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "NovelAI V5 Ultimate Prompt Studio";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.novelai.promptstudio;
+				PRODUCT_NAME = $(TARGET_NAME);
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C42E9FF9AA3A9ACD9A2422DB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "NovelAI V5 Ultimate Prompt Studio";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.novelai.promptstudio;
+				PRODUCT_NAME = $(TARGET_NAME);
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9F9DDA5E6CCF3ECDBD985A26 = { isa = XCConfigurationList; buildConfigurations = (8A2DE50197713042B1AD5AE4, 9EA7985FDE9D56C2E50961BF); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		05355964268DE9A7293B4FA9 = { isa = XCConfigurationList; buildConfigurations = (8E597EF51CD148D77691328B, C42E9FF9AA3A9ACD9A2422DB); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = 4DC844ABCCFC0D132D087C1C;
+}
