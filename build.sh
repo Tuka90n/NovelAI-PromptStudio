@@ -49,3 +49,18 @@ cp -R "$APP" Payload/
 zip -qr "packages/PromptStudio_${VERSION}.ipa" Payload
 rm -rf Payload
 ls -lh packages/
+
+# --- Noa (noa/): iOS17 wrapper, built by the same workflow ---
+if [ -d noa ]; then
+  set +e
+  bash ./noa/build.sh
+  NOA_STATUS=$?
+  set -e
+  if [ $NOA_STATUS -ne 0 ]; then
+    echo "::error::Noa build failed (exit $NOA_STATUS)"
+    if [ -f noa/build.log ]; then cp noa/build.log build.log; fi
+    exit $NOA_STATUS
+  fi
+  cp noa/packages/Noa_1.0.0.ipa packages/
+  ls -lh packages/
+fi
