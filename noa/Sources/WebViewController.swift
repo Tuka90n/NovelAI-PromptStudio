@@ -9,6 +9,7 @@ import WebKit
 final class WebViewController: UIViewController {
     private static let homeURL = URL(string: "https://muse.ai")!
     private static let lightModeKey = "noa.lightMode"
+    private static let enterNewlineKey = "noa.enterNewline"
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
@@ -72,6 +73,7 @@ final class WebViewController: UIViewController {
         config.userContentController.addUserScript(lightModeScript(enabled: lightMode))
         config.userContentController.addUserScript(themeScript())
         config.userContentController.addUserScript(spaceFixScript())
+        config.userContentController.addUserScript(enterKeyScript(enabled: enterNewline))
         config.userContentController.add(
             WeakScriptMessageHandler(delegate: self), name: "noaTheme")
 
@@ -354,6 +356,51 @@ final class WebViewController: UIViewController {
                             forMainFrameOnly: true)
     }
 
+    /// 改行キーで送信せず改行する（既定ON）。「その他」シートで切替。
+    private var enterNewline: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.enterNewlineKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: Self.enterNewlineKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Self.enterNewlineKey) }
+    }
+
+    /// 複数行入力欄（textarea / contenteditable）でのEnterを改行に変える。
+    /// - 1行入力欄（input type=text 等）のEnter送信は壊さない
+    /// - 日本語変換中のEnter（isComposing / keyCode 229）は横取りしない
+    /// - Shift+Enter は元の挙動のまま
+    private func enterKeyScript(enabled: Bool) -> WKUserScript {
+        let source = """
+        (function(){
+          if(window.__noaEnterKey) return;
+          window.__noaEnterKey = true;
+          window.__noaEnterNewline = \(enabled ? "true" : "false");
+          window.__noaSetEnterNewline = function(on){ window.__noaEnterNewline = on; };
+          document.addEventListener('keydown', function(e){
+            if(!window.__noaEnterNewline) return;
+            if(e.key !== 'Enter' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+            if(e.isComposing || e.keyCode === 229) return;
+            var t = e.target;
+            if(!t || !(t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            if(!document.execCommand('insertText', false, '\\n')){
+              document.execCommand('insertParagraph', false, null);
+            }
+          }, true);
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart,
+                            forMainFrameOnly: false)
+    }
+
+    private func applyEnterNewline() {
+        webView.evaluateJavaScript(
+            "window.__noaSetEnterNewline && window.__noaSetEnterNewline(\(enterNewline))",
+            completionHandler: nil)
+    }
+
     // MARK: - 鮮度対策（古い会話のまま固まらないように）
 
     @objc private func appDidEnterBackground() {
@@ -433,14 +480,13 @@ final class WebViewController: UIViewController {
     // MARK: - 右端タブ / ホイールメニュー
 
     private enum WheelAction: Int, CaseIterable {
-        case home, reload, back, forward, light, safari, other
+        case home, reload, light, share, safari, other
 
         var title: String {
             switch self {
             case .home: return "ホーム"
             case .reload: return "再読込"
-            case .back: return "戻る"
-            case .forward: return "進む"
+            case .share: return "共有"
             case .light: return "軽量モード"
             case .safari: return "Safari"
             case .other: return "その他"
@@ -451,8 +497,7 @@ final class WebViewController: UIViewController {
             switch self {
             case .home: return "house.fill"
             case .reload: return "arrow.clockwise"
-            case .back: return "chevron.left"
-            case .forward: return "chevron.right"
+            case .share: return "square.and.arrow.up"
             case .light: return "leaf.fill"
             case .safari: return "safari.fill"
             case .other: return "ellipsis"
@@ -614,10 +659,16 @@ final class WebViewController: UIViewController {
             webView.load(homeRequest())
         case .reload:
             webView.reloadFromOrigin()
-        case .back:
-            if webView.canGoBack { webView.goBack() }
-        case .forward:
-            if webView.canGoForward { webView.goForward() }
+        case .share:
+            if let url = webView.url {
+                let sheet = UIActivityViewController(
+                    activityItems: [url], applicationActivities: nil)
+                if let popover = sheet.popoverPresentationController {
+                    popover.sourceView = edgeTab
+                    popover.sourceRect = edgeTab.bounds
+                }
+                present(sheet, animated: true)
+            }
         case .light:
             lightMode.toggle()
             applyLightMode()
@@ -634,6 +685,14 @@ final class WebViewController: UIViewController {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let sheet = UIAlertController(title: "ノア \(version) (\(build))",
                                       message: nil, preferredStyle: .actionSheet)
+        let enterTitle = enterNewline
+            ? "改行キーで送信しない: ON（タップでOFF）"
+            : "改行キーで送信しない: OFF（タップでON）"
+        sheet.addAction(UIAlertAction(title: enterTitle, style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.enterNewline.toggle()
+            self.applyEnterNewline()
+        })
         sheet.addAction(UIAlertAction(title: "キャッシュ削除（ログイン保持）",
                                       style: .default) { [weak self] _ in
             self?.clearCacheKeepingLogin()
@@ -663,11 +722,16 @@ final class WebViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: "再読込", style: .default) { [weak self] _ in
             self?.webView.reloadFromOrigin()
         })
-        sheet.addAction(UIAlertAction(title: "戻る", style: .default) { [weak self] _ in
-            if self?.webView.canGoBack == true { self?.webView.goBack() }
+        sheet.addAction(UIAlertAction(title: "共有", style: .default) { [weak self] _ in
+            self?.perform(.share)
         })
-        sheet.addAction(UIAlertAction(title: "進む", style: .default) { [weak self] _ in
-            if self?.webView.canGoForward == true { self?.webView.goForward() }
+        let enterTitle = enterNewline
+            ? "改行キーで送信しない: ON（タップでOFF）"
+            : "改行キーで送信しない: OFF（タップでON）"
+        sheet.addAction(UIAlertAction(title: enterTitle, style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.enterNewline.toggle()
+            self.applyEnterNewline()
         })
         sheet.addAction(UIAlertAction(title: lightTitle, style: .default) { [weak self] _ in
             guard let self else { return }
