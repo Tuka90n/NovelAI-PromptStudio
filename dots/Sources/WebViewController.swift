@@ -10,8 +10,8 @@ import WebKit
 /// - メニューは右端の細いタブを長押し→ホイールで選んで離すと実行
 final class WebViewController: UIViewController {
     private static let homeURL = URL(string: "https://chatgpt.com/dots")!
-    private static let lightModeKey = "dots.lightMode"
-    private static let enterNewlineKey = "dots.enterNewline"
+    private static let lightModeKey = "dots.lightMode.v2" // v1.0.2: 既定OFFへ移行
+    private static let enterNewlineKey = "dots.enterNewline.v2" // v1.0.2: 既定OFFへ移行
     private static let desktopModeKey = "dots.desktopMode"
     /// Mac Safari相当のUser-Agent（デスクトップ表示ON時）
     private static let desktopUserAgent =
@@ -51,7 +51,7 @@ final class WebViewController: UIViewController {
 
     private var lightMode: Bool {
         get {
-            if UserDefaults.standard.object(forKey: Self.lightModeKey) == nil { return true }
+            if UserDefaults.standard.object(forKey: Self.lightModeKey) == nil { return false }
             return UserDefaults.standard.bool(forKey: Self.lightModeKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: Self.lightModeKey) }
@@ -92,7 +92,7 @@ final class WebViewController: UIViewController {
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         config.userContentController.addUserScript(lightModeScript(enabled: lightMode))
         config.userContentController.addUserScript(themeScript())
-        config.userContentController.addUserScript(micAllowScript())
+        // micAllowScriptは注入しない（iframe再読込がChatGPT側を壊す疑いのため v1.0.2で停止）
         config.userContentController.addUserScript(desktopScript(enabled: desktopMode))
         config.userContentController.addUserScript(enterKeyScript(enabled: enterNewline))
         config.userContentController.add(
@@ -335,18 +335,19 @@ final class WebViewController: UIViewController {
               window.__dotsOriginalViewport = meta.getAttribute('content');
             }
             var want = window.__dotsDesktopOn
-              ? 'width=1180, user-scalable=yes'
+              ? 'width=980, user-scalable=yes'
               : window.__dotsOriginalViewport;
             if(want && meta.getAttribute('content') !== want){
               meta.setAttribute('content', want);
             }
           }
-          document.addEventListener('DOMContentLoaded', apply);
-          setInterval(apply, 1500);
-          apply();
+          // SPAと競合しないよう定期再適用はしない。一度だけ適用する。
+          if(document.readyState === 'loading'){
+            document.addEventListener('DOMContentLoaded', apply);
+          } else { apply(); }
         })();
         """
-        return WKUserScript(source: source, injectionTime: .atDocumentStart,
+        return WKUserScript(source: source, injectionTime: .atDocumentEnd,
                             forMainFrameOnly: true)
     }
 
@@ -423,7 +424,7 @@ final class WebViewController: UIViewController {
     /// 改行キーで送信せず改行する（既定ON）。「その他」シートで切替。
     private var enterNewline: Bool {
         get {
-            if UserDefaults.standard.object(forKey: Self.enterNewlineKey) == nil { return true }
+            if UserDefaults.standard.object(forKey: Self.enterNewlineKey) == nil { return false }
             return UserDefaults.standard.bool(forKey: Self.enterNewlineKey)
         }
         set { UserDefaults.standard.set(newValue, forKey: Self.enterNewlineKey) }
