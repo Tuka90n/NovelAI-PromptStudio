@@ -834,7 +834,7 @@ final class WebViewController: UIViewController {
     private func showOtherMenu() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-        let sheet = UIAlertController(title: "ノア \(version) (\(build))",
+        let sheet = UIAlertController(title: "Muse \(version) (\(build))",
                                       message: nil, preferredStyle: .actionSheet)
         let enterTitle = enterNewline
             ? "改行キーで送信しない: ON（タップでOFF）"
@@ -873,7 +873,7 @@ final class WebViewController: UIViewController {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let lightTitle = lightMode ? "軽量モード: ON（タップでOFF）" : "軽量モード: OFF（タップでON）"
-        let sheet = UIAlertController(title: "ノア \(version) (\(build))",
+        let sheet = UIAlertController(title: "Muse \(version) (\(build))",
                                       message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "ホームへ戻る", style: .default) { [weak self] _ in
             if let self { self.webView.load(self.homeRequest()) }
