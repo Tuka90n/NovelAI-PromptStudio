@@ -660,7 +660,7 @@ final class WebViewController: UIViewController {
             target: self, action: #selector(edgeTabLongPressed(_:)))
         longPress.minimumPressDuration = 0.35
         // 長押し確定前に大きく動いたらドラッグ移動を優先する
-        longPress.allowableMovement = 12
+        longPress.allowableMovement = 10000 // 滑らせ操作を途中で失敗させない
         longPress.delegate = self
         edgeTab.addGestureRecognizer(longPress)
         panGesture = UIPanGestureRecognizer(target: self, action: #selector(edgeTabPanned(_:)))
@@ -725,7 +725,8 @@ final class WebViewController: UIViewController {
             let items = WheelAction.allCases.map { action in
                 (title: action == .light
                     ? "軽量\(lightMode ? "ON" : "OFF")" : action.title,
-                 symbol: action.symbol)
+                 symbol: action.symbol,
+                 badge: action == .light ? (lightMode ? "ON" : "OFF") : nil)
             }
             // 起点はタブ位置。扇は画面内側（左）へ半円状に開く。
             let origin = CGPoint(x: view.bounds.width - 12,
@@ -752,6 +753,8 @@ final class WebViewController: UIViewController {
             if let selection, let action = WheelAction(rawValue: selection) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 perform(action)
+            } else {
+                showToast("キャンセル")
             }
             scheduleFade()
         case .cancelled, .failed:
@@ -985,7 +988,7 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
 /// 右端タブから左へ半円状（扇形）に開くホイールメニュー。
 /// 丸いアイコンボタンが弧を描いて並び、指を滑らせて選ぶ。
 private final class WheelMenuView: UIView {
-    private let items: [(title: String, symbol: String)]
+    private let items: [(title: String, symbol: String, badge: String?)]
     private let origin: CGPoint
     private let safeInsets: UIEdgeInsets
     private var itemViews: [UIView] = []
@@ -994,10 +997,10 @@ private final class WheelMenuView: UIView {
     private let centerPill = UIView()
     private var selected: Int?
 
-    private static let radius: CGFloat = 118
-    private static let itemSize: CGFloat = 56
+    private static let radius: CGFloat = 135
+    private static let itemSize: CGFloat = 48
 
-    init(frame: CGRect, items: [(title: String, symbol: String)],
+    init(frame: CGRect, items: [(title: String, symbol: String, badge: String?)],
          origin: CGPoint, safeInsets: UIEdgeInsets) {
         self.items = items
         self.origin = origin
@@ -1018,11 +1021,26 @@ private final class WheelMenuView: UIView {
             let icon = UIImageView(image: UIImage(
                 systemName: item.symbol,
                 withConfiguration: UIImage.SymbolConfiguration(
-                    pointSize: 22, weight: .semibold)))
+                    pointSize: 20, weight: .semibold)))
             icon.tintColor = .label
             icon.contentMode = .center
             icon.frame = CGRect(x: 0, y: 0, width: Self.itemSize, height: Self.itemSize)
             circle.addSubview(icon)
+            if let badge = item.badge {
+                let badgeLabel = UILabel()
+                badgeLabel.text = badge
+                badgeLabel.font = .systemFont(ofSize: 10, weight: .bold)
+                badgeLabel.textAlignment = .center
+                badgeLabel.textColor = .white
+                badgeLabel.backgroundColor = badge == "ON"
+                    ? UIColor.systemGreen : UIColor.systemGray
+                badgeLabel.layer.cornerRadius = 7
+                badgeLabel.layer.masksToBounds = true
+                badgeLabel.frame = CGRect(x: Self.itemSize / 2 - 14,
+                                          y: Self.itemSize - 13,
+                                          width: 28, height: 14)
+                circle.addSubview(badgeLabel)
+            }
             addSubview(circle)
             itemViews.append(circle)
             iconViews.append(icon)
@@ -1057,8 +1075,8 @@ private final class WheelMenuView: UIView {
     private func angle(for index: Int) -> CGFloat {
         let count = CGFloat(items.count)
         // 左上から左下へ、左半円に等間隔で並べる（画面座標はy下向き）
-        let start = CGFloat.pi * 1.38
-        let end = CGFloat.pi * 0.62
+        let start = CGFloat.pi * 1.42
+        let end = CGFloat.pi * 0.58
         if count <= 1 { return .pi }
         return start + (end - start) * CGFloat(index) / (count - 1)
     }
@@ -1100,23 +1118,21 @@ private final class WheelMenuView: UIView {
     @discardableResult
     func updateSelection(point: CGPoint) -> Int? {
         let c = fanCenter
-        let dx = point.x - c.x
-        let dy = point.y - c.y
-        let distance = hypot(dx, dy)
+        let centerDistance = hypot(point.x - c.x, point.y - c.y)
         var newSelection: Int?
-        if distance > 32 {
-            var bestDiff = CGFloat.greatestFiniteMagnitude
-            let touchAngle = atan2(dy, dx)
+        // 中心付近（タブの上）で離したらキャンセル。それ以外は
+        // 角度ではなく「最も近いアイコン中心」で判定し、許容距離を広く取る。
+        if centerDistance > 28 {
+            var bestDistance = CGFloat.greatestFiniteMagnitude
             for index in items.indices {
-                var diff = abs(touchAngle - angle(for: index))
-                if diff > .pi { diff = 2 * .pi - diff }
-                if diff < bestDiff {
-                    bestDiff = diff
+                let p = itemCenter(for: index)
+                let d = hypot(point.x - p.x, point.y - p.y)
+                if d < bestDistance {
+                    bestDistance = d
                     newSelection = index
                 }
             }
-            // 扇の外側（右方向など）を指したらキャンセル扱い
-            if bestDiff > .pi / CGFloat(max(items.count, 1)) * 1.35 { newSelection = nil }
+            if bestDistance > 95 { newSelection = nil }
         }
         if newSelection != selected {
             selected = newSelection
@@ -1125,7 +1141,7 @@ private final class WheelMenuView: UIView {
                 let isSelected = index == newSelection
                 UIView.animate(withDuration: 0.15) {
                     view.transform = isSelected
-                        ? CGAffineTransform(scaleX: 1.25, y: 1.25) : .identity
+                        ? CGAffineTransform(scaleX: 1.15, y: 1.15) : .identity
                     view.backgroundColor = isSelected
                         ? UIColor.systemBlue : UIColor.secondarySystemBackground
                             .withAlphaComponent(0.95)

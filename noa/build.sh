@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="1.0.3"
+VERSION="1.0.4"
 rm -rf build packages Payload
 mkdir -p packages
 set +e
