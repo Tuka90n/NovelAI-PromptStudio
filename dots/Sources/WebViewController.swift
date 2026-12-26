@@ -1056,6 +1056,41 @@ private final class WheelMenuView: UIView {
 
     private func itemCenter(for index: Int) -> CGPoint {
         let c = wheelCenter
+        let a = angle(for: index)
+        return CGPoint(x: c.x + Self.radius * cos(a),
+                       y: c.y + Self.radius * sin(a))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutItems()
+    }
+
+    private func layoutItems() {
+        for (index, view) in itemViews.enumerated() {
+            let p = itemCenter(for: index)
+            view.frame = CGRect(x: p.x - Self.itemSize / 2,
+                                y: p.y - Self.itemSize / 2,
+                                width: Self.itemSize, height: Self.itemSize)
+        }
+        let c = wheelCenter
+        let pillWidth: CGFloat = 140
+        // アイコン（特に扇の真ん中）に被らないよう、扇の下へ置く。
+        // 下に入らない場合は扇の上へ逃がす。
+        var pillY = c.y + Self.radius + Self.itemSize / 2 + 14
+        if pillY + 36 > bounds.height - safeInsets.bottom - 8 {
+            pillY = c.y - Self.radius - Self.itemSize / 2 - 50
+        }
+        let pillX = min(max(8, c.x - pillWidth - 40), bounds.width - pillWidth - 8)
+        centerPill.frame = CGRect(x: pillX, y: pillY,
+                                  width: pillWidth, height: 36)
+        centerLabel.frame = centerPill.bounds
+    }
+
+    /// 指位置から選択項目を更新し、選択インデックス（なし=nil）を返す。
+    @discardableResult
+    func updateSelection(point: CGPoint) -> Int? {
+        let c = wheelCenter
         let centerDistance = hypot(point.x - c.x, point.y - c.y)
         var newSelection: Int?
         // 中心付近（タブの上）で離したらキャンセル。それ以外は
