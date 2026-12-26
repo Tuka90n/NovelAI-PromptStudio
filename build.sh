@@ -61,6 +61,6 @@ if [ -d noa ]; then
     if [ -f noa/build.log ]; then cp noa/build.log build.log; fi
     exit $NOA_STATUS
   fi
-  cp noa/packages/Noa_1.0.1.ipa packages/
+  cp noa/packages/Noa_1.0.2.ipa packages/
   ls -lh packages/
 fi

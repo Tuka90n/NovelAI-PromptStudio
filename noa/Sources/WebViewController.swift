@@ -5,14 +5,15 @@ import WebKit
 /// - WebView は1つだけ保持し、前面復帰では再読込しない
 /// - ログイン状態は WKWebsiteDataStore.default() に保持
 /// - 軽量モード（既定ON）: CSS注入でアニメーション/ぼかし/影を抑える
+/// - メニューは右端の細いタブを長押し→ホイールで選んで離すと実行
 final class WebViewController: UIViewController {
     private static let homeURL = URL(string: "https://muse.ai")!
     private static let lightModeKey = "noa.lightMode"
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
-    /// 右端中央の小さなタブ。タップでメニュー、上下ドラッグで移動。
-    /// 送信ボタンや入力欄（画面下部）と重ならない位置が既定。
+    /// 右端中央の細いタブ。長押しでホイールメニュー、上下ドラッグで移動。
+    /// タップだけでは何も起きない（誤タップ対策）。
     private let edgeTab = UIButton(type: .custom)
     private var edgeTabCenterY: NSLayoutConstraint!
     private var fadeTimer: Timer?
@@ -22,6 +23,20 @@ final class WebViewController: UIViewController {
     private var popupController: PopupViewController?
     private var backgroundedAt: Date?
 
+    // safe area の帯（上下左右）。Web側ヘッダー/タブバーの色に寄せて
+    // 純黒の帯で「フルスクリーンじゃない」感じにならないようにする。
+    private let topBand = UIView()
+    private let bottomBand = UIView()
+    private let leftBand = UIView()
+    private let rightBand = UIView()
+    private var statusBarStyleValue: UIStatusBarStyle = .default
+
+    // ホイールメニュー
+    private var wheelView: WheelMenuView?
+    private var wheelSelection: Int?
+    private let selectionHaptics = UISelectionFeedbackGenerator()
+    private var panGesture: UIPanGestureRecognizer!
+
     private var lightMode: Bool {
         get {
             if UserDefaults.standard.object(forKey: Self.lightModeKey) == nil { return true }
@@ -30,9 +45,22 @@ final class WebViewController: UIViewController {
         set { UserDefaults.standard.set(newValue, forKey: Self.lightModeKey) }
     }
 
+    /// 帯の初期色。Web側の色が取れるまではヘッダー/タブバーに近い近似色。
+    private static var bandFallbackColor: UIColor {
+        UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)   // #1c1c1e
+                : UIColor(red: 0.95, green: 0.95, blue: 0.97, alpha: 1)   // #f2f2f7
+        }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { statusBarStyleValue }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = Self.bandFallbackColor
+        statusBarStyleValue = traitCollection.userInterfaceStyle == .dark
+            ? .lightContent : .darkContent
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -42,16 +70,19 @@ final class WebViewController: UIViewController {
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.isFraudulentWebsiteWarningEnabled = true
         config.userContentController.addUserScript(lightModeScript(enabled: lightMode))
+        config.userContentController.addUserScript(themeScript())
+        config.userContentController.addUserScript(spaceFixScript())
+        config.userContentController.add(
+            WeakScriptMessageHandler(delegate: self), name: "noaTheme")
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        // safe area の帯（ステータスバー/ホームインジケータ）と色を揃える
-        webView.backgroundColor = .systemBackground
-        webView.scrollView.backgroundColor = .systemBackground
-        webView.underPageBackgroundColor = .systemBackground
+        webView.backgroundColor = Self.bandFallbackColor
+        webView.scrollView.backgroundColor = Self.bandFallbackColor
+        webView.underPageBackgroundColor = Self.bandFallbackColor
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
 
@@ -63,10 +94,18 @@ final class WebViewController: UIViewController {
         progressView.trackTintColor = .clear
         view.addSubview(progressView)
 
+        for band in [topBand, bottomBand, leftBand, rightBand] {
+            band.backgroundColor = Self.bandFallbackColor
+            band.isUserInteractionEnabled = false
+            band.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(band)
+        }
+
         setupEdgeTab()
 
         // Webコンテンツは safe area の内側だけに置く。ステータスバーや
         // ホームインジケータとWeb側ヘッダー/タブバーが重ならないようにする。
+        // 帯はWeb側の色に寄せるので、継ぎ目は目立たない。
         let safe = view.safeAreaLayoutGuide
         edgeTabCenterY = edgeTab.centerYAnchor.constraint(
             equalTo: safe.centerYAnchor,
@@ -80,8 +119,24 @@ final class WebViewController: UIViewController {
             progressView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             progressView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 2),
+            topBand.topAnchor.constraint(equalTo: view.topAnchor),
+            topBand.bottomAnchor.constraint(equalTo: safe.topAnchor),
+            topBand.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBand.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomBand.topAnchor.constraint(equalTo: safe.bottomAnchor),
+            bottomBand.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomBand.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomBand.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            leftBand.topAnchor.constraint(equalTo: safe.topAnchor),
+            leftBand.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            leftBand.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            leftBand.trailingAnchor.constraint(equalTo: safe.leadingAnchor),
+            rightBand.topAnchor.constraint(equalTo: safe.topAnchor),
+            rightBand.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            rightBand.leadingAnchor.constraint(equalTo: safe.trailingAnchor),
+            rightBand.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             edgeTab.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            edgeTab.widthAnchor.constraint(equalToConstant: 44),
+            edgeTab.widthAnchor.constraint(equalToConstant: 24),
             edgeTab.heightAnchor.constraint(equalToConstant: 64),
             edgeTabCenterY,
         ])
@@ -115,6 +170,188 @@ final class WebViewController: UIViewController {
         request.cachePolicy = .reloadRevalidatingCacheData
         request.timeoutInterval = 30
         return request
+    }
+
+    // MARK: - 帯の色（Web側ヘッダー/タブバーへ追従）
+
+    /// ページ上端・下端の背景色を定期サンプリングしてネイティブへ渡す。
+    private func themeScript() -> WKUserScript {
+        let source = """
+        (function(){
+          if(window.__noaTheme) return;
+          window.__noaTheme = true;
+          function bgAt(x, y){
+            var el = document.elementFromPoint(x, y);
+            while(el){
+              var c = getComputedStyle(el).backgroundColor;
+              if(c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') return c;
+              el = el.parentElement;
+            }
+            return null;
+          }
+          function sample(){
+            try{
+              var meta = document.querySelector('meta[name="theme-color"]');
+              var bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : null;
+              var top = bgAt(innerWidth / 2, 6) || (meta && meta.content) || bodyBg;
+              var bottom = bgAt(innerWidth / 2, innerHeight - 6) || top;
+              if(!top) return;
+              var key = top + '|' + bottom;
+              if(key !== window.__noaThemeKey){
+                window.__noaThemeKey = key;
+                window.webkit.messageHandlers.noaTheme.postMessage({top: top, bottom: bottom});
+              }
+            }catch(e){}
+          }
+          addEventListener('resize', sample);
+          document.addEventListener('DOMContentLoaded', sample);
+          setInterval(sample, 2500);
+          sample();
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart,
+                            forMainFrameOnly: true)
+    }
+
+    fileprivate func applyBandColors(top: String?, bottom: String?) {
+        if let top, let color = Self.parseCSSColor(top) {
+            topBand.backgroundColor = color
+            leftBand.backgroundColor = color
+            rightBand.backgroundColor = color
+            view.backgroundColor = color
+            // ステータスバーの文字が読めるよう明暗で切り替える
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let style: UIStatusBarStyle = luminance < 0.5 ? .lightContent : .darkContent
+            if style != statusBarStyleValue {
+                statusBarStyleValue = style
+                setNeedsStatusBarAppearanceUpdate()
+            }
+        }
+        if let bottom, let color = Self.parseCSSColor(bottom) {
+            bottomBand.backgroundColor = color
+        }
+    }
+
+    private static func parseCSSColor(_ value: String) -> UIColor? {
+        let s = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if s.hasPrefix("#") {
+            let hex = String(s.dropFirst())
+            guard let number = UInt64(hex, radix: 16) else { return nil }
+            switch hex.count {
+            case 3:
+                let r = CGFloat((number >> 8) & 0xF) / 15
+                let g = CGFloat((number >> 4) & 0xF) / 15
+                let b = CGFloat(number & 0xF) / 15
+                return UIColor(red: r, green: g, blue: b, alpha: 1)
+            case 6:
+                return UIColor(red: CGFloat((number >> 16) & 0xFF) / 255,
+                               green: CGFloat((number >> 8) & 0xFF) / 255,
+                               blue: CGFloat(number & 0xFF) / 255, alpha: 1)
+            case 8:
+                return UIColor(red: CGFloat((number >> 24) & 0xFF) / 255,
+                               green: CGFloat((number >> 16) & 0xFF) / 255,
+                               blue: CGFloat((number >> 8) & 0xFF) / 255, alpha: 1)
+            default:
+                return nil
+            }
+        }
+        // rgb(r, g, b) / rgba(r, g, b, a)
+        let numbers = s.components(separatedBy: CharacterSet(charactersIn: "(), "))
+            .filter { !$0.isEmpty && $0 != "rgb" && $0 != "rgba" }
+            .compactMap { Double($0) }
+        guard numbers.count >= 3 else { return nil }
+        return UIColor(red: CGFloat(numbers[0]) / 255,
+                       green: CGFloat(numbers[1]) / 255,
+                       blue: CGFloat(numbers[2]) / 255, alpha: 1)
+    }
+
+    // MARK: - スペース表示の対策（入力欄・マイク）
+
+    /// 大画面iframe（スペース表示）だけを対象に:
+    /// - 下部タブバーの裏に入らないよう高さをタブバー分詰める
+    /// - allow に microphone/camera/autoplay を付与する
+    ///   （付与が読み込み後だった場合は、そのiframeを1回だけ再読込して
+    ///     Permissions-Policy を効かせる。無限ループはフラグで防止）
+    /// チャット内の小さい埋め込みは触らない。
+    /// 親ページ側のPermissions-Policyで塞がれている場合、マイクは開けられない。
+    private func spaceFixScript() -> WKUserScript {
+        let source = """
+        (function(){
+          if(window.__noaSpaceFix) return;
+          window.__noaSpaceFix = true;
+          var TAB = 64; // Muse側下部タブバーの高さ（実測に近い値）
+          function isLarge(f){
+            var r = f.getBoundingClientRect();
+            return r.width >= innerWidth * 0.9 &&
+                   r.height >= innerHeight * 0.7 && r.top <= 140;
+          }
+          function fix(f){
+            if(!isLarge(f) && f.dataset.noaShrunk !== '1') return;
+            // マイク/カメラ許可の委譲
+            var allow = f.getAttribute('allow') || '';
+            if(!/microphone/.test(allow)){
+              var parts = allow.split(';').map(function(s){ return s.trim(); })
+                               .filter(Boolean);
+              ['microphone', 'camera', 'autoplay'].forEach(function(p){
+                var has = parts.some(function(x){ return x.split(/\\s+/)[0] === p; });
+                if(!has) parts.push(p);
+              });
+              f.setAttribute('allow', parts.join('; '));
+              if(f.dataset.noaAllowReload !== '1'){
+                f.dataset.noaAllowReload = '1';
+                var reload = function(){
+                  try{ if(f.src) f.src = f.src; }catch(e){}
+                };
+                if(f.dataset.noaLoaded === '1'){ reload(); }
+                else{
+                  f.addEventListener('load', function h(){
+                    f.removeEventListener('load', h);
+                    reload();
+                  });
+                }
+              }
+            }
+            if(!f.dataset.noaLoaded){
+              f.addEventListener('load', function(){ f.dataset.noaLoaded = '1'; });
+            }
+            // 下部タブバーの裏に入らないよう高さを詰める
+            var r = f.getBoundingClientRect();
+            var vv = window.visualViewport;
+            var viewH = vv ? vv.height : innerHeight;
+            var viewTop = vv ? vv.offsetTop : 0;
+            var avail = Math.floor(viewH - (r.top - viewTop) - TAB);
+            if(avail <= 200) return;
+            var cur = parseFloat(f.style.height) || r.height;
+            if(r.height > avail + 4 || (f.dataset.noaShrunk === '1' && cur < avail - 4)){
+              f.style.setProperty('height', avail + 'px', 'important');
+              f.style.setProperty('max-height', avail + 'px', 'important');
+              f.dataset.noaShrunk = '1';
+            }
+          }
+          var scheduled = false;
+          function scan(){
+            if(scheduled) return;
+            scheduled = true;
+            setTimeout(function(){
+              scheduled = false;
+              document.querySelectorAll('iframe').forEach(fix);
+            }, 250);
+          }
+          new MutationObserver(scan).observe(document.documentElement,
+                                             {childList: true, subtree: true});
+          addEventListener('resize', scan);
+          if(window.visualViewport){
+            visualViewport.addEventListener('resize', scan);
+            visualViewport.addEventListener('scroll', scan);
+          }
+          setInterval(scan, 1000);
+          scan();
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart,
+                            forMainFrameOnly: true)
     }
 
     // MARK: - 鮮度対策（古い会話のまま固まらないように）
@@ -193,23 +430,56 @@ final class WebViewController: UIViewController {
                                    completionHandler: nil)
     }
 
-    // MARK: - 右端タブ / メニュー
+    // MARK: - 右端タブ / ホイールメニュー
+
+    private enum WheelAction: Int, CaseIterable {
+        case home, reload, back, forward, light, safari, other
+
+        var title: String {
+            switch self {
+            case .home: return "ホーム"
+            case .reload: return "再読込"
+            case .back: return "戻る"
+            case .forward: return "進む"
+            case .light: return "軽量モード"
+            case .safari: return "Safari"
+            case .other: return "その他"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .home: return "house.fill"
+            case .reload: return "arrow.clockwise"
+            case .back: return "chevron.left"
+            case .forward: return "chevron.right"
+            case .light: return "leaf.fill"
+            case .safari: return "safari.fill"
+            case .other: return "ellipsis"
+            }
+        }
+    }
 
     private func setupEdgeTab() {
         edgeTab.backgroundColor = .clear
-        edgeTab.accessibilityLabel = "メニュー。上下にドラッグで移動できます"
+        edgeTab.accessibilityLabel = "メニュー。長押しして指を滑らせて選び、離すと実行。上下ドラッグで移動できます"
+        edgeTab.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: "メニューを開く",
+                                        target: self,
+                                        selector: #selector(showMenuForAccessibility))
+        ]
         edgeTab.translatesAutoresizingMaskIntoConstraints = false
-        // 見た目は幅20の半透明ピル、タップ判定はボタン全体の44x64
+        // 見た目は幅16の半透明ピル、タッチ判定も幅24だけに絞る（誤タップ対策）
         let pill = UIView()
         pill.isUserInteractionEnabled = false
         pill.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.88)
-        pill.layer.cornerRadius = 10
+        pill.layer.cornerRadius = 8
         pill.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
         pill.translatesAutoresizingMaskIntoConstraints = false
         edgeTab.addSubview(pill)
         let dots = UILabel()
         dots.text = "⋮"
-        dots.font = .systemFont(ofSize: 20, weight: .semibold)
+        dots.font = .systemFont(ofSize: 16, weight: .semibold)
         dots.textColor = .secondaryLabel
         dots.textAlignment = .center
         dots.isUserInteractionEnabled = false
@@ -218,14 +488,22 @@ final class WebViewController: UIViewController {
         NSLayoutConstraint.activate([
             pill.trailingAnchor.constraint(equalTo: edgeTab.trailingAnchor),
             pill.centerYAnchor.constraint(equalTo: edgeTab.centerYAnchor),
-            pill.widthAnchor.constraint(equalToConstant: 20),
+            pill.widthAnchor.constraint(equalToConstant: 16),
             pill.heightAnchor.constraint(equalToConstant: 56),
             dots.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
             dots.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
         ])
-        edgeTab.addTarget(self, action: #selector(edgeTabTapped), for: .touchUpInside)
-        edgeTab.addGestureRecognizer(
-            UIPanGestureRecognizer(target: self, action: #selector(edgeTabPanned(_:))))
+        // タップでは開かない。長押しでホイール、ドラッグで移動。
+        let longPress = UILongPressGestureRecognizer(
+            target: self, action: #selector(edgeTabLongPressed(_:)))
+        longPress.minimumPressDuration = 0.35
+        // 長押し確定前に大きく動いたらドラッグ移動を優先する
+        longPress.allowableMovement = 12
+        longPress.delegate = self
+        edgeTab.addGestureRecognizer(longPress)
+        panGesture = UIPanGestureRecognizer(target: self, action: #selector(edgeTabPanned(_:)))
+        panGesture.delegate = self
+        edgeTab.addGestureRecognizer(panGesture)
         view.addSubview(edgeTab)
     }
 
@@ -235,6 +513,7 @@ final class WebViewController: UIViewController {
         guard edgeTabCenterY != nil else { return }
         let clamped = clampedTabOffset(edgeTabCenterY.constant)
         if clamped != edgeTabCenterY.constant { edgeTabCenterY.constant = clamped }
+        wheelView?.frame = view.bounds
     }
 
     private func clampedTabOffset(_ offset: CGFloat) -> CGFloat {
@@ -243,6 +522,8 @@ final class WebViewController: UIViewController {
     }
 
     @objc private func edgeTabPanned(_ gesture: UIPanGestureRecognizer) {
+        // ホイール表示中はタブを動かさない
+        guard wheelView == nil else { return }
         switch gesture.state {
         case .began:
             dragStartConstant = edgeTabCenterY.constant
@@ -271,13 +552,106 @@ final class WebViewController: UIViewController {
         }
     }
 
-    @objc private func edgeTabTapped() {
-        wakeTab()
-        showMenu()
-        scheduleFade()
+    @objc private func edgeTabLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        let point = gesture.location(in: view)
+        switch gesture.state {
+        case .began:
+            wakeTab()
+            panGesture.isEnabled = false
+            selectionHaptics.prepare()
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            let items = WheelAction.allCases.map { action in
+                (title: action == .light
+                    ? "軽量\(lightMode ? "ON" : "OFF")" : action.title,
+                 symbol: action.symbol)
+            }
+            // 起点はタブ位置。扇は画面内側（左）へ半円状に開く。
+            let origin = CGPoint(x: view.bounds.width - 12,
+                                 y: edgeTab.center.y)
+            let wheel = WheelMenuView(frame: view.bounds, items: items,
+                                      origin: origin, safeInsets: view.safeAreaInsets)
+            wheel.alpha = 0
+            view.addSubview(wheel)
+            wheelView = wheel
+            wheelSelection = nil
+            UIView.animate(withDuration: 0.18) { wheel.alpha = 1 }
+            wheel.updateSelection(point: point)
+        case .changed:
+            guard let wheel = wheelView else { return }
+            let selection = wheel.updateSelection(point: point)
+            if selection != wheelSelection {
+                wheelSelection = selection
+                if selection != nil { selectionHaptics.selectionChanged() }
+            }
+        case .ended:
+            let selection = wheelSelection
+            dismissWheel()
+            if let selection, let action = WheelAction(rawValue: selection) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                perform(action)
+            }
+            scheduleFade()
+        case .cancelled, .failed:
+            dismissWheel()
+            scheduleFade()
+        default:
+            break
+        }
     }
 
-    private func showMenu() {
+    private func dismissWheel() {
+        panGesture.isEnabled = true
+        guard let wheel = wheelView else { return }
+        wheelView = nil
+        wheelSelection = nil
+        UIView.animate(withDuration: 0.15, animations: { wheel.alpha = 0 },
+                       completion: { _ in wheel.removeFromSuperview() })
+    }
+
+    private func perform(_ action: WheelAction) {
+        switch action {
+        case .home:
+            webView.load(homeRequest())
+        case .reload:
+            webView.reloadFromOrigin()
+        case .back:
+            if webView.canGoBack { webView.goBack() }
+        case .forward:
+            if webView.canGoForward { webView.goForward() }
+        case .light:
+            lightMode.toggle()
+            applyLightMode()
+        case .safari:
+            if let url = webView.url { UIApplication.shared.open(url) }
+        case .other:
+            showOtherMenu()
+        }
+    }
+
+    /// 危険操作とバージョン表示だけのシート（ホイールの「その他」から）。
+    private func showOtherMenu() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let sheet = UIAlertController(title: "ノア \(version) (\(build))",
+                                      message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "キャッシュ削除（ログイン保持）",
+                                      style: .default) { [weak self] _ in
+            self?.clearCacheKeepingLogin()
+        })
+        sheet.addAction(UIAlertAction(title: "全データ削除（ログアウト）",
+                                      style: .destructive) { [weak self] _ in
+            self?.confirmClearAll()
+        })
+        sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = edgeTab
+            popover.sourceRect = edgeTab.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    /// VoiceOver 用の全項目シート。
+    @objc private func showMenuForAccessibility() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let lightTitle = lightMode ? "軽量モード: ON（タップでOFF）" : "軽量モード: OFF（タップでON）"
@@ -354,6 +728,184 @@ final class WebViewController: UIViewController {
         var top: UIViewController = self
         while let presented = top.presentedViewController { top = presented }
         return top
+    }
+}
+
+extension WebViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // 長押し（ホイール）とドラッグ移動の判別を両立させる
+        true
+    }
+}
+
+extension WebViewController: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == "noaTheme",
+              let body = message.body as? [String: Any] else { return }
+        applyBandColors(top: body["top"] as? String,
+                        bottom: body["bottom"] as? String)
+    }
+}
+
+/// WKUserContentController がハンドラを強参照するため、弱参照で中継する。
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+    init(delegate: WKScriptMessageHandler) { self.delegate = delegate }
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// 右端タブから左へ半円状（扇形）に開くホイールメニュー。
+/// 丸いアイコンボタンが弧を描いて並び、指を滑らせて選ぶ。
+private final class WheelMenuView: UIView {
+    private let items: [(title: String, symbol: String)]
+    private let origin: CGPoint
+    private let safeInsets: UIEdgeInsets
+    private var itemViews: [UIView] = []
+    private var iconViews: [UIImageView] = []
+    private let centerLabel = UILabel()
+    private let centerPill = UIView()
+    private var selected: Int?
+
+    private static let radius: CGFloat = 118
+    private static let itemSize: CGFloat = 56
+
+    init(frame: CGRect, items: [(title: String, symbol: String)],
+         origin: CGPoint, safeInsets: UIEdgeInsets) {
+        self.items = items
+        self.origin = origin
+        self.safeInsets = safeInsets
+        super.init(frame: frame)
+        backgroundColor = UIColor.black.withAlphaComponent(0.35)
+        isUserInteractionEnabled = false // 指の追跡は長押しジェスチャ側で行う
+
+        for item in items {
+            let circle = UIView()
+            circle.backgroundColor = UIColor.secondarySystemBackground
+                .withAlphaComponent(0.95)
+            circle.layer.cornerRadius = Self.itemSize / 2
+            circle.layer.shadowColor = UIColor.black.cgColor
+            circle.layer.shadowOpacity = 0.25
+            circle.layer.shadowRadius = 6
+            circle.layer.shadowOffset = CGSize(width: 0, height: 2)
+            let icon = UIImageView(image: UIImage(
+                systemName: item.symbol,
+                withConfiguration: UIImage.SymbolConfiguration(
+                    pointSize: 22, weight: .semibold)))
+            icon.tintColor = .label
+            icon.contentMode = .center
+            icon.frame = CGRect(x: 0, y: 0, width: Self.itemSize, height: Self.itemSize)
+            circle.addSubview(icon)
+            addSubview(circle)
+            itemViews.append(circle)
+            iconViews.append(icon)
+        }
+
+        centerPill.backgroundColor = UIColor.secondarySystemBackground
+            .withAlphaComponent(0.95)
+        centerPill.layer.cornerRadius = 18
+        centerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        centerLabel.textColor = .label
+        centerLabel.textAlignment = .center
+        centerLabel.text = "キャンセル"
+        centerPill.addSubview(centerLabel)
+        addSubview(centerPill)
+        layoutItems()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 扇の中心。画面外にはみ出さないようクランプする。
+    private var center: CGPoint {
+        let r = Self.radius + Self.itemSize / 2 + 8
+        let x = min(max(origin.x, r), bounds.width - 8)
+        let minY = safeInsets.top + r
+        let maxY = bounds.height - safeInsets.bottom - r
+        let y = maxY > minY ? min(max(origin.y, minY), maxY) : bounds.height / 2
+        return CGPoint(x: x, y: y)
+    }
+
+    /// 項目の角度（ラジアン）。左方向（π）を中心に半円状へ展開する。
+    private func angle(for index: Int) -> CGFloat {
+        let count = CGFloat(items.count)
+        // 左上から左下へ、左半円に等間隔で並べる（画面座標はy下向き）
+        let start = CGFloat.pi * 1.38
+        let end = CGFloat.pi * 0.62
+        if count <= 1 { return .pi }
+        return start + (end - start) * CGFloat(index) / (count - 1)
+    }
+
+    private func itemCenter(for index: Int) -> CGPoint {
+        let c = center
+        let a = angle(for: index)
+        return CGPoint(x: c.x + Self.radius * cos(a),
+                       y: c.y + Self.radius * sin(a))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutItems()
+    }
+
+    private func layoutItems() {
+        for (index, view) in itemViews.enumerated() {
+            let p = itemCenter(for: index)
+            view.frame = CGRect(x: p.x - Self.itemSize / 2,
+                                y: p.y - Self.itemSize / 2,
+                                width: Self.itemSize, height: Self.itemSize)
+        }
+        let c = center
+        let pillWidth: CGFloat = 120
+        centerPill.frame = CGRect(x: c.x - pillWidth - 4, y: c.y - 18,
+                                  width: pillWidth, height: 36)
+        centerLabel.frame = centerPill.bounds
+    }
+
+    /// 指位置から選択項目を更新し、選択インデックス（なし=nil）を返す。
+    @discardableResult
+    func updateSelection(point: CGPoint) -> Int? {
+        let c = center
+        let dx = point.x - c.x
+        let dy = point.y - c.y
+        let distance = hypot(dx, dy)
+        var newSelection: Int?
+        if distance > 40 {
+            var bestDiff = CGFloat.greatestFiniteMagnitude
+            let touchAngle = atan2(dy, dx)
+            for index in items.indices {
+                var diff = abs(touchAngle - angle(for: index))
+                if diff > .pi { diff = 2 * .pi - diff }
+                if diff < bestDiff {
+                    bestDiff = diff
+                    newSelection = index
+                }
+            }
+            // 扇の外側（右方向など）を指したらキャンセル扱い
+            if bestDiff > .pi / CGFloat(max(items.count, 1)) { newSelection = nil }
+        }
+        if newSelection != selected {
+            selected = newSelection
+            centerLabel.text = newSelection.map { items[$0].title } ?? "キャンセル"
+            for (index, view) in itemViews.enumerated() {
+                let isSelected = index == newSelection
+                UIView.animate(withDuration: 0.15) {
+                    view.transform = isSelected
+                        ? CGAffineTransform(scaleX: 1.25, y: 1.25) : .identity
+                    view.backgroundColor = isSelected
+                        ? UIColor.systemBlue : UIColor.secondarySystemBackground
+                            .withAlphaComponent(0.95)
+                }
+                iconViews[index].tintColor = isSelected ? .white : .label
+            }
+        }
+        return selected
     }
 }
 
@@ -586,12 +1138,21 @@ final class PopupViewController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-        webView.backgroundColor = .systemBackground
-        webView.scrollView.backgroundColor = .systemBackground
-        webView.underPageBackgroundColor = .systemBackground
+        let band = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
+                : UIColor(red: 0.95, green: 0.95, blue: 0.97, alpha: 1)
+        }
+        view.backgroundColor = band
+        webView.backgroundColor = band
+        webView.scrollView.backgroundColor = band
+        webView.underPageBackgroundColor = band
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
 
