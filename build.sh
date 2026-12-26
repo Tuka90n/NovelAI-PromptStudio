@@ -50,21 +50,6 @@ zip -qr "packages/PromptStudio_${VERSION}.ipa" Payload
 rm -rf Payload
 ls -lh packages/
 
-# --- Noa (noa/): iOS17 wrapper, built by the same workflow ---
-if [ -d noa ]; then
-  set +e
-  bash ./noa/build.sh
-  NOA_STATUS=$?
-  set -e
-  if [ $NOA_STATUS -ne 0 ]; then
-    echo "::error::Noa build failed (exit $NOA_STATUS)"
-    if [ -f noa/build.log ]; then cp noa/build.log build.log; fi
-    exit $NOA_STATUS
-  fi
-  cp noa/packages/Noa_1.0.2.ipa packages/
-  ls -lh packages/
-fi
-
 # --- DotsWrapper (dots/): iOS17 wrapper, built by the same workflow ---
 if [ -d dots ]; then
   set +e
@@ -77,5 +62,21 @@ if [ -d dots ]; then
     exit $DOTS_STATUS
   fi
   cp dots/packages/DotsWrapper_1.0.0.ipa packages/
+  ls -lh packages/
+fi
+
+# --- Noa (noa/): iOS17 wrapper, built by the same workflow ---
+if [ -d noa ]; then
+  set +e
+  bash ./noa/build.sh
+  NOA_STATUS=$?
+  set -e
+  if [ $NOA_STATUS -ne 0 ]; then
+    # Noa側の失敗でDotsWrapperのartifactまで止めない（失敗はannotationで明示）
+    echo "::error::Noa build failed (exit $NOA_STATUS) - continuing so other IPAs still upload"
+    if [ -f noa/build.log ]; then cp noa/build.log build.log; fi
+  elif [ -f noa/packages/Noa_1.0.2.ipa ]; then
+    cp noa/packages/Noa_1.0.2.ipa packages/
+  fi
   ls -lh packages/
 fi
