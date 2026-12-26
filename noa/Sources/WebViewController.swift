@@ -10,6 +10,7 @@ final class WebViewController: UIViewController {
     private static let homeURL = URL(string: "https://muse.ai")!
     private static let lightModeKey = "noa.lightMode"
     private static let enterNewlineKey = "noa.enterNewline"
+    private static let shiftPillKey = "noa.shiftActivityPill"
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
@@ -74,6 +75,7 @@ final class WebViewController: UIViewController {
         config.userContentController.addUserScript(themeScript())
         config.userContentController.addUserScript(spaceFixScript())
         config.userContentController.addUserScript(enterKeyScript(enabled: enterNewline))
+        config.userContentController.addUserScript(activityPillScript(enabled: shiftPill))
         config.userContentController.add(
             WeakScriptMessageHandler(delegate: self), name: "noaTheme")
 
@@ -401,6 +403,96 @@ final class WebViewController: UIViewController {
             completionHandler: nil)
     }
 
+    /// 作業中/承認ピルをヘッダーの下へずらす（既定ON）。「その他」で切替。
+    private var shiftPill: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.shiftPillKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: Self.shiftPillKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Self.shiftPillKey) }
+    }
+
+    /// 上部中央の作業中/承認ピルがヘッダータイトルと重なる問題への対策。
+    /// 対象は「fixed・上部・中央寄り・ピル状」で、かつ
+    /// aria-live/role=status 系か、作業中・承認系テキスト/クラス名を含む要素に絞る。
+    /// ヘッダー自体やタイトルは対象にしない。隠さず下へずらすだけなので
+    /// 承認ピルはそのままタップできる。
+    private func activityPillScript(enabled: Bool) -> WKUserScript {
+        let source = """
+        (function(){
+          if(window.__noaPill) return;
+          window.__noaPill = true;
+          window.__noaShiftPill = \(enabled ? "true" : "false");
+          window.__noaSetShiftPill = function(on){
+            window.__noaShiftPill = on;
+            scan();
+          };
+          var SHIFT = 54;
+          var TEXT_RE = /承認|作業中|実行中|生成中|考え中|処理中|確認が必要|入力が必要|調査中|ビルド中|待機中|working|approval|needs your/i;
+          var CLASS_RE = /activ|status|working|approval|toast|banner|notice|progress|pill|chip/i;
+          function isCandidate(el){
+            if(el.dataset && el.dataset.noaShifted === '1') return true;
+            var cs = getComputedStyle(el);
+            if(cs.position !== 'fixed') return false;
+            var r = el.getBoundingClientRect();
+            if(r.top < 0 || r.top > 100) return false;
+            if(r.height < 24 || r.height > 72) return false;
+            if(r.width < 80 || r.width > innerWidth * 0.95) return false;
+            var centerX = r.left + r.width / 2;
+            if(centerX < innerWidth * 0.3 || centerX > innerWidth * 0.7) return false;
+            var radius = parseFloat(cs.borderTopLeftRadius) || 0;
+            if(radius < 10) return false;
+            if(el.querySelector('input, textarea, select, h1, h2')) return false;
+            var text = (el.textContent || '').trim();
+            if(text.length < 2 || text.length > 60) return false;
+            var role = el.getAttribute('role') || '';
+            var live = el.getAttribute('aria-live');
+            var cls = (el.className && el.className.baseVal !== undefined)
+              ? el.className.baseVal : (el.className || '');
+            return !!live || role === 'status' || role === 'alert' ||
+                   TEXT_RE.test(text) || CLASS_RE.test(cls);
+          }
+          function scan(){
+            document.querySelectorAll(
+              'body > *, body > * > *, body > * > * > *, [role="status"], [role="alert"], [aria-live]'
+            ).forEach(function(el){
+              if(!el.dataset) return;
+              if(window.__noaShiftPill && isCandidate(el)){
+                if(el.dataset.noaShifted !== '1'){
+                  el.dataset.noaOrigMarginTop = el.style.marginTop || '';
+                  var base = parseFloat(getComputedStyle(el).marginTop) || 0;
+                  el.style.setProperty('margin-top', (base + SHIFT) + 'px', 'important');
+                  el.dataset.noaShifted = '1';
+                }
+              } else if(el.dataset.noaShifted === '1'){
+                el.style.marginTop = el.dataset.noaOrigMarginTop || '';
+                delete el.dataset.noaShifted;
+              }
+            });
+          }
+          var scheduled = false;
+          function schedule(){
+            if(scheduled) return;
+            scheduled = true;
+            setTimeout(function(){ scheduled = false; scan(); }, 300);
+          }
+          new MutationObserver(schedule).observe(document.documentElement,
+                                                 {childList: true, subtree: true});
+          addEventListener('resize', schedule);
+          setInterval(scan, 1500);
+          scan();
+        })();
+        """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart,
+                            forMainFrameOnly: true)
+    }
+
+    private func applyShiftPill() {
+        webView.evaluateJavaScript(
+            "window.__noaSetShiftPill && window.__noaSetShiftPill(\(shiftPill))",
+            completionHandler: nil)
+    }
+
     // MARK: - 鮮度対策（古い会話のまま固まらないように）
 
     @objc private func appDidEnterBackground() {
@@ -692,6 +784,14 @@ final class WebViewController: UIViewController {
             guard let self else { return }
             self.enterNewline.toggle()
             self.applyEnterNewline()
+        })
+        let pillTitle = shiftPill
+            ? "作業中ピルを下にずらす: ON（タップでOFF）"
+            : "作業中ピルを下にずらす: OFF（タップでON）"
+        sheet.addAction(UIAlertAction(title: pillTitle, style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.shiftPill.toggle()
+            self.applyShiftPill()
         })
         sheet.addAction(UIAlertAction(title: "キャッシュ削除（ログイン保持）",
                                       style: .default) { [weak self] _ in
