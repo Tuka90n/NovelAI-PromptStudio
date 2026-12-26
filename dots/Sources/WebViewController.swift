@@ -1054,7 +1054,7 @@ private final class WheelMenuView: UIView {
                                 y: p.y - Self.itemSize / 2,
                                 width: Self.itemSize, height: Self.itemSize)
         }
-        let c = fanCenter
+        let c = wheelCenter
         let pillWidth: CGFloat = 140
         // アイコン（特に扇の真ん中）に被らないよう、扇の下へ置く。
         // 下に入らない場合は扇の上へ逃がす。
