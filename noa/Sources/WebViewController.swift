@@ -11,9 +11,16 @@ final class WebViewController: UIViewController {
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
-    private let menuButton = UIButton(type: .system)
+    /// 右端中央の小さなタブ。タップでメニュー、上下ドラッグで移動。
+    /// 送信ボタンや入力欄（画面下部）と重ならない位置が既定。
+    private let edgeTab = UIButton(type: .custom)
+    private var edgeTabCenterY: NSLayoutConstraint!
+    private var fadeTimer: Timer?
+    private var dragStartConstant: CGFloat = 0
+    private static let tabOffsetKey = "noa.edgeTabOffsetY"
     private var progressObservation: NSKeyValueObservation?
     private var popupController: PopupViewController?
+    private var backgroundedAt: Date?
 
     private var lightMode: Bool {
         get {
@@ -41,6 +48,10 @@ final class WebViewController: UIViewController {
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // safe area の帯（ステータスバー/ホームインジケータ）と色を揃える
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
+        webView.underPageBackgroundColor = .systemBackground
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
 
@@ -52,30 +63,29 @@ final class WebViewController: UIViewController {
         progressView.trackTintColor = .clear
         view.addSubview(progressView)
 
-        menuButton.setImage(UIImage(systemName: "ellipsis.circle.fill"), for: .normal)
-        menuButton.tintColor = .white
-        menuButton.backgroundColor = UIColor.black.withAlphaComponent(0.35)
-        menuButton.layer.cornerRadius = 18
-        menuButton.accessibilityLabel = "メニュー"
-        menuButton.showsMenuAsPrimaryAction = true
-        menuButton.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(menuButton)
-        updateMenu()
+        setupEdgeTab()
 
+        // Webコンテンツは safe area の内側だけに置く。ステータスバーや
+        // ホームインジケータとWeb側ヘッダー/タブバーが重ならないようにする。
+        let safe = view.safeAreaLayoutGuide
+        edgeTabCenterY = edgeTab.centerYAnchor.constraint(
+            equalTo: safe.centerYAnchor,
+            constant: CGFloat(UserDefaults.standard.double(forKey: Self.tabOffsetKey)))
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.topAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            progressView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            progressView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            progressView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: safe.topAnchor),
+            webView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            progressView.topAnchor.constraint(equalTo: safe.topAnchor),
+            progressView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            progressView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 2),
-            menuButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            menuButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -96),
-            menuButton.widthAnchor.constraint(equalToConstant: 36),
-            menuButton.heightAnchor.constraint(equalToConstant: 36),
+            edgeTab.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            edgeTab.widthAnchor.constraint(equalToConstant: 44),
+            edgeTab.heightAnchor.constraint(equalToConstant: 64),
+            edgeTabCenterY,
         ])
+        scheduleFade()
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
             guard let self else { return }
@@ -84,7 +94,65 @@ final class WebViewController: UIViewController {
             self.progressView.isHidden = value >= 1.0 || value == 0
         }
 
-        webView.load(URLRequest(url: Self.homeURL))
+        // コールド起動では古いHTMLシェルを掴まないよう、キャッシュを
+        // サーバへ再検証してから使う（静的アセットのキャッシュは活かす）
+        webView.load(homeRequest())
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func homeRequest() -> URLRequest {
+        var request = URLRequest(url: Self.homeURL)
+        request.cachePolicy = .reloadRevalidatingCacheData
+        request.timeoutInterval = 30
+        return request
+    }
+
+    // MARK: - 鮮度対策（古い会話のまま固まらないように）
+
+    @objc private func appDidEnterBackground() {
+        backgroundedAt = Date()
+    }
+
+    @objc private func appWillEnterForeground() {
+        guard let webView, !webView.isLoading, popupController == nil,
+              presentedViewController == nil else { return }
+        // まず再読込なしで、Web側に復帰/再接続のきっかけだけ渡す
+        webView.evaluateJavaScript(
+            "document.dispatchEvent(new Event('visibilitychange'));" +
+            "window.dispatchEvent(new Event('online'));" +
+            "window.dispatchEvent(new Event('focus'));",
+            completionHandler: nil)
+        // 長時間バックグラウンドにいた場合だけ、入力中でなければ再検証リロード。
+        // 短時間の復帰では何もしないので、スクロール位置や入力は壊れない。
+        guard let since = backgroundedAt,
+              Date().timeIntervalSince(since) >= 15 * 60 else { return }
+        backgroundedAt = nil
+        let check = """
+        (function(){
+          var ae = document.activeElement;
+          if(!ae) return false;
+          var editable = ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' ||
+                         ae.tagName === 'SELECT' || ae.isContentEditable;
+          return editable;
+        })()
+        """
+        webView.evaluateJavaScript(check) { [weak self] result, _ in
+            guard let self, (result as? Bool) != true else { return }
+            // 同じページを再検証リロード（ホームへ飛ばさない）
+            var request = URLRequest(url: self.webView.url ?? Self.homeURL)
+            request.cachePolicy = .reloadRevalidatingCacheData
+            self.webView.load(request)
+        }
     }
 
     // MARK: - 軽量モード
@@ -125,45 +193,130 @@ final class WebViewController: UIViewController {
                                    completionHandler: nil)
     }
 
-    // MARK: - メニュー
+    // MARK: - 右端タブ / メニュー
 
-    private func updateMenu() {
+    private func setupEdgeTab() {
+        edgeTab.backgroundColor = .clear
+        edgeTab.accessibilityLabel = "メニュー。上下にドラッグで移動できます"
+        edgeTab.translatesAutoresizingMaskIntoConstraints = false
+        // 見た目は幅20の半透明ピル、タップ判定はボタン全体の44x64
+        let pill = UIView()
+        pill.isUserInteractionEnabled = false
+        pill.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.88)
+        pill.layer.cornerRadius = 10
+        pill.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        edgeTab.addSubview(pill)
+        let dots = UILabel()
+        dots.text = "⋮"
+        dots.font = .systemFont(ofSize: 20, weight: .semibold)
+        dots.textColor = .secondaryLabel
+        dots.textAlignment = .center
+        dots.isUserInteractionEnabled = false
+        dots.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(dots)
+        NSLayoutConstraint.activate([
+            pill.trailingAnchor.constraint(equalTo: edgeTab.trailingAnchor),
+            pill.centerYAnchor.constraint(equalTo: edgeTab.centerYAnchor),
+            pill.widthAnchor.constraint(equalToConstant: 20),
+            pill.heightAnchor.constraint(equalToConstant: 56),
+            dots.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
+            dots.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+        ])
+        edgeTab.addTarget(self, action: #selector(edgeTabTapped), for: .touchUpInside)
+        edgeTab.addGestureRecognizer(
+            UIPanGestureRecognizer(target: self, action: #selector(edgeTabPanned(_:))))
+        view.addSubview(edgeTab)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 回転などで safe area が変わったらタブを範囲内に戻す
+        guard edgeTabCenterY != nil else { return }
+        let clamped = clampedTabOffset(edgeTabCenterY.constant)
+        if clamped != edgeTabCenterY.constant { edgeTabCenterY.constant = clamped }
+    }
+
+    private func clampedTabOffset(_ offset: CGFloat) -> CGFloat {
+        let limit = max(0, view.safeAreaLayoutGuide.layoutFrame.height / 2 - 44)
+        return min(max(offset, -limit), limit)
+    }
+
+    @objc private func edgeTabPanned(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            dragStartConstant = edgeTabCenterY.constant
+            wakeTab()
+        case .changed:
+            edgeTabCenterY.constant = clampedTabOffset(
+                dragStartConstant + gesture.translation(in: view).y)
+        case .ended, .cancelled:
+            UserDefaults.standard.set(Double(edgeTabCenterY.constant),
+                                      forKey: Self.tabOffsetKey)
+            scheduleFade()
+        default:
+            break
+        }
+    }
+
+    private func wakeTab() {
+        fadeTimer?.invalidate()
+        UIView.animate(withDuration: 0.15) { self.edgeTab.alpha = 1 }
+    }
+
+    private func scheduleFade() {
+        fadeTimer?.invalidate()
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in
+            UIView.animate(withDuration: 0.4) { self?.edgeTab.alpha = 0.45 }
+        }
+    }
+
+    @objc private func edgeTabTapped() {
+        wakeTab()
+        showMenu()
+        scheduleFade()
+    }
+
+    private func showMenu() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let lightTitle = lightMode ? "軽量モード: ON（タップでOFF）" : "軽量モード: OFF（タップでON）"
-        menuButton.menu = UIMenu(children: [
-            UIAction(title: "ホームへ戻る", image: UIImage(systemName: "house")) { [weak self] _ in
-                self?.webView.load(URLRequest(url: Self.homeURL))
-            },
-            UIAction(title: "再読込", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-                self?.webView.reload()
-            },
-            UIAction(title: "戻る", image: UIImage(systemName: "chevron.backward")) { [weak self] _ in
-                if self?.webView.canGoBack == true { self?.webView.goBack() }
-            },
-            UIAction(title: "進む", image: UIImage(systemName: "chevron.forward")) { [weak self] _ in
-                if self?.webView.canGoForward == true { self?.webView.goForward() }
-            },
-            UIAction(title: lightTitle, image: UIImage(systemName: "feather")) { [weak self] _ in
-                guard let self else { return }
-                self.lightMode.toggle()
-                self.applyLightMode()
-                self.updateMenu()
-            },
-            UIAction(title: "Safariで開く", image: UIImage(systemName: "safari")) { [weak self] _ in
-                if let url = self?.webView.url { UIApplication.shared.open(url) }
-            },
-            UIAction(title: "キャッシュ削除（ログイン保持）",
-                     image: UIImage(systemName: "trash")) { [weak self] _ in
-                self?.clearCacheKeepingLogin()
-            },
-            UIAction(title: "全データ削除（ログアウト）",
-                     image: UIImage(systemName: "exclamationmark.triangle"),
-                     attributes: .destructive) { [weak self] _ in
-                self?.confirmClearAll()
-            },
-            UIAction(title: "ノア \(version) (\(build))", attributes: .disabled) { _ in },
-        ])
+        let sheet = UIAlertController(title: "ノア \(version) (\(build))",
+                                      message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "ホームへ戻る", style: .default) { [weak self] _ in
+            if let self { self.webView.load(self.homeRequest()) }
+        })
+        sheet.addAction(UIAlertAction(title: "再読込", style: .default) { [weak self] _ in
+            self?.webView.reloadFromOrigin()
+        })
+        sheet.addAction(UIAlertAction(title: "戻る", style: .default) { [weak self] _ in
+            if self?.webView.canGoBack == true { self?.webView.goBack() }
+        })
+        sheet.addAction(UIAlertAction(title: "進む", style: .default) { [weak self] _ in
+            if self?.webView.canGoForward == true { self?.webView.goForward() }
+        })
+        sheet.addAction(UIAlertAction(title: lightTitle, style: .default) { [weak self] _ in
+            guard let self else { return }
+            self.lightMode.toggle()
+            self.applyLightMode()
+        })
+        sheet.addAction(UIAlertAction(title: "Safariで開く", style: .default) { [weak self] _ in
+            if let url = self?.webView.url { UIApplication.shared.open(url) }
+        })
+        sheet.addAction(UIAlertAction(title: "キャッシュ削除（ログイン保持）",
+                                      style: .default) { [weak self] _ in
+            self?.clearCacheKeepingLogin()
+        })
+        sheet.addAction(UIAlertAction(title: "全データ削除（ログアウト）",
+                                      style: .destructive) { [weak self] _ in
+            self?.confirmClearAll()
+        })
+        sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = edgeTab
+            popover.sourceRect = edgeTab.bounds
+        }
+        present(sheet, animated: true)
     }
 
     private func clearCacheKeepingLogin() {
@@ -187,14 +340,14 @@ final class WebViewController: UIViewController {
             WKWebsiteDataStore.default().removeData(
                 ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
                 modifiedSince: .distantPast) {
-                self?.webView.load(URLRequest(url: Self.homeURL))
+                if let self { self.webView.load(self.homeRequest()) }
             }
         })
         present(alert, animated: true)
     }
 
     @objc private func pullToRefresh() {
-        webView.reload()
+        webView.reloadFromOrigin()
     }
 
     fileprivate func topViewController() -> UIViewController {
@@ -330,8 +483,8 @@ extension WebViewController: WKDownloadDelegate {
         guard let url = download.progress.fileURL else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         if let popover = sheet.popoverPresentationController {
-            popover.sourceView = menuButton
-            popover.sourceRect = menuButton.bounds
+            popover.sourceView = edgeTab
+            popover.sourceRect = edgeTab.bounds
         }
         topViewController().present(sheet, animated: true)
     }
@@ -436,6 +589,9 @@ final class PopupViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
+        webView.underPageBackgroundColor = .systemBackground
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
 
@@ -450,10 +606,10 @@ final class PopupViewController: UIViewController {
         view.addSubview(close)
 
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.topAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
             close.widthAnchor.constraint(equalToConstant: 36),
