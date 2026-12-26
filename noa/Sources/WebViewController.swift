@@ -254,7 +254,7 @@ extension WebViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if navigationResponse.shouldPerformDownload || !navigationResponse.canShowMIMEType {
+        if !navigationResponse.canShowMIMEType {
             decisionHandler(.download)
             return
         }
