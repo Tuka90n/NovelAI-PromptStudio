@@ -958,7 +958,7 @@ private final class WheelMenuView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// 扇の中心。画面外にはみ出さないようクランプする。
-    private var center: CGPoint {
+    private var wheelCenter: CGPoint {
         let r = Self.radius + Self.itemSize / 2 + 8
         let x = min(max(origin.x, r), bounds.width - 8)
         let minY = safeInsets.top + r
@@ -978,7 +978,7 @@ private final class WheelMenuView: UIView {
     }
 
     private func itemCenter(for index: Int) -> CGPoint {
-        let c = center
+        let c = wheelCenter
         let a = angle(for: index)
         return CGPoint(x: c.x + Self.radius * cos(a),
                        y: c.y + Self.radius * sin(a))
@@ -996,7 +996,7 @@ private final class WheelMenuView: UIView {
                                 y: p.y - Self.itemSize / 2,
                                 width: Self.itemSize, height: Self.itemSize)
         }
-        let c = center
+        let c = wheelCenter
         let pillWidth: CGFloat = 120
         centerPill.frame = CGRect(x: c.x - pillWidth - 4, y: c.y - 18,
                                   width: pillWidth, height: 36)
@@ -1006,7 +1006,7 @@ private final class WheelMenuView: UIView {
     /// 指位置から選択項目を更新し、選択インデックス（なし=nil）を返す。
     @discardableResult
     func updateSelection(point: CGPoint) -> Int? {
-        let c = center
+        let c = wheelCenter
         let dx = point.x - c.x
         let dy = point.y - c.y
         let distance = hypot(dx, dy)
