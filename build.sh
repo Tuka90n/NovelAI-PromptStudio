@@ -61,7 +61,7 @@ if [ -d dots ]; then
     if [ -f dots/build.log ]; then cp dots/build.log build.log; fi
     exit $DOTS_STATUS
   fi
-  cp dots/packages/DotsWrapper_1.0.0.ipa packages/
+  cp dots/packages/DotsWrapper_1.0.1.ipa packages/
   ls -lh packages/
 fi
 
@@ -75,8 +75,8 @@ if [ -d noa ]; then
     # Noa側の失敗でDotsWrapperのartifactまで止めない（失敗はannotationで明示）
     echo "::error::Noa build failed (exit $NOA_STATUS) - continuing so other IPAs still upload"
     if [ -f noa/build.log ]; then cp noa/build.log build.log; fi
-  elif [ -f noa/packages/Noa_1.0.2.ipa ]; then
-    cp noa/packages/Noa_1.0.2.ipa packages/
+  elif [ -f noa/packages/Noa_1.0.3.ipa ]; then
+    cp noa/packages/Noa_1.0.3.ipa packages/
   fi
   ls -lh packages/
 fi

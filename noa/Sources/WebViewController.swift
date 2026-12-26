@@ -38,6 +38,10 @@ final class WebViewController: UIViewController {
     private var wheelSelection: Int?
     private let selectionHaptics = UISelectionFeedbackGenerator()
     private var panGesture: UIPanGestureRecognizer!
+    // ホイール実行のフィードバック用トースト
+    private let toastView = UIView()
+    private let toastLabel = UILabel()
+    private var toastTimer: Timer?
 
     private var lightMode: Bool {
         get {
@@ -98,6 +102,18 @@ final class WebViewController: UIViewController {
         progressView.trackTintColor = .clear
         view.addSubview(progressView)
 
+        toastView.backgroundColor = UIColor.label.withAlphaComponent(0.88)
+        toastView.layer.cornerRadius = 18
+        toastView.isUserInteractionEnabled = false
+        toastView.alpha = 0
+        toastView.translatesAutoresizingMaskIntoConstraints = false
+        toastLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        toastLabel.textColor = .systemBackground
+        toastLabel.textAlignment = .center
+        toastLabel.translatesAutoresizingMaskIntoConstraints = false
+        toastView.addSubview(toastLabel)
+        view.addSubview(toastView)
+
         for band in [topBand, bottomBand, leftBand, rightBand] {
             band.backgroundColor = Self.bandFallbackColor
             band.isUserInteractionEnabled = false
@@ -143,6 +159,15 @@ final class WebViewController: UIViewController {
             edgeTab.widthAnchor.constraint(equalToConstant: 24),
             edgeTab.heightAnchor.constraint(equalToConstant: 64),
             edgeTabCenterY,
+        ])
+        NSLayoutConstraint.activate([
+            toastView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            toastView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -28),
+            toastView.heightAnchor.constraint(equalToConstant: 36),
+            toastView.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            toastLabel.leadingAnchor.constraint(equalTo: toastView.leadingAnchor, constant: 16),
+            toastLabel.trailingAnchor.constraint(equalTo: toastView.trailingAnchor, constant: -16),
+            toastLabel.centerYAnchor.constraint(equalTo: toastView.centerYAnchor),
         ])
         scheduleFade()
 
@@ -721,7 +746,8 @@ final class WebViewController: UIViewController {
                 if selection != nil { selectionHaptics.selectionChanged() }
             }
         case .ended:
-            let selection = wheelSelection
+            // 速く滑らせて離した場合も、最終指位置で再判定してから実行する
+            let selection = wheelView?.updateSelection(point: point) ?? wheelSelection
             dismissWheel()
             if let selection, let action = WheelAction(rawValue: selection) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -745,12 +771,40 @@ final class WebViewController: UIViewController {
                        completion: { _ in wheel.removeFromSuperview() })
     }
 
+    /// 実行したことが必ず見えるよう、短いトーストを出す。
+    private func showToast(_ message: String) {
+        toastLabel.text = message
+        view.bringSubviewToFront(toastView)
+        toastTimer?.invalidate()
+        UIView.animate(withDuration: 0.18) { self.toastView.alpha = 1 }
+        toastTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
+            UIView.animate(withDuration: 0.3) { self?.toastView.alpha = 0 }
+        }
+    }
+
+    /// 現在URLをキャッシュ無視で読み直す。SPAでも読み込み中が見えるよう
+    /// トーストと進捗バーを必ず出す。
+    private func reloadPage() {
+        showToast("再読込しています")
+        progressView.isHidden = false
+        progressView.setProgress(0.08, animated: false)
+        if let url = webView.url {
+            var request = URLRequest(url: url)
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            request.timeoutInterval = 30
+            webView.load(request)
+        } else {
+            webView.reloadFromOrigin()
+        }
+    }
+
     private func perform(_ action: WheelAction) {
         switch action {
         case .home:
+            showToast("ホームへ戻ります")
             webView.load(homeRequest())
         case .reload:
-            webView.reloadFromOrigin()
+            reloadPage()
         case .share:
             if let url = webView.url {
                 let sheet = UIActivityViewController(
@@ -764,7 +818,9 @@ final class WebViewController: UIViewController {
         case .light:
             lightMode.toggle()
             applyLightMode()
+            showToast("軽量モード \(lightMode ? "ON" : "OFF")")
         case .safari:
+            showToast("Safariで開きます")
             if let url = webView.url { UIApplication.shared.open(url) }
         case .other:
             showOtherMenu()
@@ -820,7 +876,7 @@ final class WebViewController: UIViewController {
             if let self { self.webView.load(self.homeRequest()) }
         })
         sheet.addAction(UIAlertAction(title: "再読込", style: .default) { [weak self] _ in
-            self?.webView.reloadFromOrigin()
+            self?.reloadPage()
         })
         sheet.addAction(UIAlertAction(title: "共有", style: .default) { [weak self] _ in
             self?.perform(.share)
@@ -837,6 +893,7 @@ final class WebViewController: UIViewController {
             guard let self else { return }
             self.lightMode.toggle()
             self.applyLightMode()
+            self.showToast("軽量モード \(self.lightMode ? "ON" : "OFF")")
         })
         sheet.addAction(UIAlertAction(title: "Safariで開く", style: .default) { [weak self] _ in
             if let url = self?.webView.url { UIApplication.shared.open(url) }
@@ -885,7 +942,7 @@ final class WebViewController: UIViewController {
     }
 
     @objc private func pullToRefresh() {
-        webView.reloadFromOrigin()
+        reloadPage()
     }
 
     fileprivate func topViewController() -> UIViewController {
@@ -1026,8 +1083,15 @@ private final class WheelMenuView: UIView {
                                 width: Self.itemSize, height: Self.itemSize)
         }
         let c = fanCenter
-        let pillWidth: CGFloat = 120
-        centerPill.frame = CGRect(x: c.x - pillWidth - 4, y: c.y - 18,
+        let pillWidth: CGFloat = 140
+        // アイコン（特に扇の真ん中）に被らないよう、扇の下へ置く。
+        // 下に入らない場合は扇の上へ逃がす。
+        var pillY = c.y + Self.radius + Self.itemSize / 2 + 14
+        if pillY + 36 > bounds.height - safeInsets.bottom - 8 {
+            pillY = c.y - Self.radius - Self.itemSize / 2 - 50
+        }
+        let pillX = min(max(8, c.x - pillWidth - 40), bounds.width - pillWidth - 8)
+        centerPill.frame = CGRect(x: pillX, y: pillY,
                                   width: pillWidth, height: 36)
         centerLabel.frame = centerPill.bounds
     }
@@ -1040,7 +1104,7 @@ private final class WheelMenuView: UIView {
         let dy = point.y - c.y
         let distance = hypot(dx, dy)
         var newSelection: Int?
-        if distance > 40 {
+        if distance > 32 {
             var bestDiff = CGFloat.greatestFiniteMagnitude
             let touchAngle = atan2(dy, dx)
             for index in items.indices {
@@ -1052,7 +1116,7 @@ private final class WheelMenuView: UIView {
                 }
             }
             // 扇の外側（右方向など）を指したらキャンセル扱い
-            if bestDiff > .pi / CGFloat(max(items.count, 1)) { newSelection = nil }
+            if bestDiff > .pi / CGFloat(max(items.count, 1)) * 1.35 { newSelection = nil }
         }
         if newSelection != selected {
             selected = newSelection
