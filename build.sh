@@ -64,3 +64,18 @@ if [ -d noa ]; then
   cp noa/packages/Noa_1.0.2.ipa packages/
   ls -lh packages/
 fi
+
+# --- DotsWrapper (dots/): iOS17 wrapper, built by the same workflow ---
+if [ -d dots ]; then
+  set +e
+  bash ./dots/build.sh
+  DOTS_STATUS=$?
+  set -e
+  if [ $DOTS_STATUS -ne 0 ]; then
+    echo "::error::DotsWrapper build failed (exit $DOTS_STATUS)"
+    if [ -f dots/build.log ]; then cp dots/build.log build.log; fi
+    exit $DOTS_STATUS
+  fi
+  cp dots/packages/DotsWrapper_1.0.0.ipa packages/
+  ls -lh packages/
+fi
